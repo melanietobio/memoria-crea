@@ -1,0 +1,1100 @@
+{
+  "name": "Memoria CREA – Proyecto Final v2 (RAG local + Gmail + Sheets)",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Cargar historial de rondas CREA",
+        "formDescription": "Subí el archivo historial_rondas_CREA_2026.md",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "documento",
+              "fieldType": "file",
+              "acceptFileTypes": ".md,.txt",
+              "requiredField": true,
+              "multipleFiles": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9cddeadb-6319-4025-9eca-858401788ec0",
+      "name": "Subir documento base",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        -260
+      ],
+      "webhookId": "e12136c7-9b1f-4180-9ee9-cab6b3de92d1"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "documento",
+        "options": {}
+      },
+      "id": "c0c241c5-db1f-492c-b4b3-620d5a12558a",
+      "name": "Leer texto del archivo",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        220,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Divide el documento en una sección por empresa y por mes (cada \"### Empresa | Mes\").\n// nomic-embed-text necesita el prefijo \"search_document: \" en los textos que se guardan.\nconst texto = $input.first().json.data;\nconst secciones = texto.split(/\\n(?=### )/).filter(s => s.startsWith('### '));\nreturn secciones.map(s => {\n  const [titulo, ...resto] = s.split('\\n');\n  const [empresa, mes] = titulo.replace('### ', '').split(' | ').map(x => (x || '').trim());\n  const cuerpo = resto.join(' ').replace(/\\s+/g, ' ').trim();\n  return { json: { empresa, mes, texto: `search_document: EMPRESA: ${empresa} | MES: ${mes} | Ronda de novedades CREA Tegua: ${cuerpo}` } };\n});"
+      },
+      "id": "5ba992bb-e999-4d3d-9717-e2bb3395ace6",
+      "name": "Separar por empresa y mes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "tableName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "documents",
+          "cachedResultName": "documents"
+        },
+        "options": {
+          "queryName": "match_documents"
+        }
+      },
+      "id": "7c1b5624-cfd9-420c-8d30-cd49478347a0",
+      "name": "Guardar en Supabase",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        700,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "model": "nomic-embed-text:latest"
+      },
+      "id": "8ab146ff-e147-41e5-b3bc-90567026d751",
+      "name": "Embeddings Ollama (ingesta)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOllama",
+      "typeVersion": 1,
+      "position": [
+        620,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.texto }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "mes",
+                "value": "={{ $json.mes }}"
+              },
+              {
+                "name": "empresa",
+                "value": "={{ $json.empresa }}"
+              }
+            ]
+          }
+        },
+        "textSplittingMode": "custom"
+      },
+      "id": "e10c3bae-b476-4931-a821-c324abbfd1ab",
+      "name": "Cargador de documento",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        820,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 4000,
+        "chunkOverlap": 0,
+        "options": {}
+      },
+      "id": "bfdc49e9-781d-4b75-873f-984649be3ffc",
+      "name": "Divisor de texto",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        900,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Ingesta del documento base (se ejecuta una sola vez)\nSe sube el historial de rondas (.md). Se divide en una sección por empresa y por mes, se convierte en vectores con nomic-embed-text (Ollama, local) y se guarda en Supabase.",
+        "height": 680,
+        "width": 1100,
+        "color": 4
+      },
+      "id": "92122431-6f71-4473-82e0-f808279c4caa",
+      "name": "Nota ingesta",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Consultas: 2 entradas → agente con RAG → registro y respuesta\nEntrada A: chat de n8n (simula WhatsApp). Entrada B: mails con [CREA] en el asunto. El agente (qwen2.5:7b local) decide si busca en las rondas (rondas_crea) o deriva a la asesora. Todo queda registrado en Google Sheets; las respuestas por mail quedan como BORRADOR para revisión humana.",
+        "height": 900,
+        "width": 3080,
+        "color": 5
+      },
+      "id": "8e2a36a4-f280-4cb0-b5cd-03d7c6e289ed",
+      "name": "Nota consultas",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Manejo de errores\n1. Si el agente falla (Ollama o Supabase caídos), sale por su salida de error y se responde con un mensaje de derivación.\n2. Si la respuesta llega vacía, \"Clasificar respuesta\" la marca como error.\n3. Si falla la búsqueda previa o el registro en Sheets, el flujo sigue igual.\nEn los casos 1 y 2, Melanie recibe un aviso por mail.",
+        "height": 300,
+        "width": 560,
+        "color": 3
+      },
+      "id": "cd534444-cafd-4661-a064-63b40128061e",
+      "name": "Nota errores",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "9889fcae-77ff-4594-b878-07c062e1a847",
+      "name": "Mensaje del chat",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        500
+      ],
+      "webhookId": "5525c702-45cc-43ed-8d07-b21707faf884"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4de782aa-bde8-40ff-a707-bb218f75f264",
+              "name": "canal",
+              "value": "chat",
+              "type": "string"
+            },
+            {
+              "id": "d7dd9fe1-efc2-41d1-a2fc-ead897fe5d4e",
+              "name": "remitente",
+              "value": "chat de prueba",
+              "type": "string"
+            },
+            {
+              "id": "b96b32ec-145d-4428-8982-fb584932b2ea",
+              "name": "pregunta",
+              "value": "={{ $json.chatInput }}",
+              "type": "string"
+            },
+            {
+              "id": "5ae822b8-f1c6-42c9-8195-6138fa7bdc92",
+              "name": "sessionId",
+              "value": "={{ $json.sessionId }}",
+              "type": "string"
+            },
+            {
+              "id": "d1c37000-e4de-472c-b543-5389f2225be4",
+              "name": "asunto",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "60fd4faf-7763-4c2a-a210-f27c80ff5bac",
+              "name": "threadId",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "62a3d753-f8ef-4cc6-ab85-f58728da2640",
+      "name": "Normalizar (chat)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "subject:[CREA]",
+          "readStatus": "unread"
+        },
+        "options": {}
+      },
+      "id": "940eef98-5c99-48c8-9527-c5b3eca1abdc",
+      "name": "Mail con [CREA]",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e7126fec-76e4-49c0-abb1-781ccfd7e976",
+              "leftValue": "={{ $json.subject }}",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              },
+              "rightValue": "[CREA]"
+            },
+            {
+              "id": "95233fe6-e3f1-4201-84d0-e374f53b2165",
+              "leftValue": "={{ ($json.text || \"\").trim() }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a4c9f90b-c5bf-4799-92e6-310487e00ef8",
+      "name": "¿Consulta válida?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "72bd0e9c-afdd-45e9-8e8e-e2fdc513f1f4",
+              "name": "canal",
+              "value": "gmail",
+              "type": "string"
+            },
+            {
+              "id": "41e42568-efff-4450-8d83-1b472966bcca",
+              "name": "remitente",
+              "value": "={{ $json.from.value[0].address }}",
+              "type": "string"
+            },
+            {
+              "id": "f9e9fa99-187a-4d08-8f4d-de6f6c5d6516",
+              "name": "pregunta",
+              "value": "={{ ($json.text || \"\").split(/\\n\\s*El .{0,120}escribi[oó]:/)[0].split(/\\n-- \\n/)[0].trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "5505eeef-ce1f-4830-b588-bf327fffa3cc",
+              "name": "sessionId",
+              "value": "={{ $json.threadId }}",
+              "type": "string"
+            },
+            {
+              "id": "b413abb7-956e-4ed6-a2b3-f200aa73e746",
+              "name": "asunto",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "13875c2c-c1fe-4510-b0fb-b6e8abd6fc74",
+              "name": "threadId",
+              "value": "={{ $json.threadId }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e3ae31a0-4140-49c4-aee8-64669e9930de",
+      "name": "Normalizar (mail)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        480,
+        740
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "44f10224-f17a-4d87-abed-e403f3b43d5c",
+      "name": "Entrada unificada",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=PREGUNTA:\n{{ $json.pregunta }}\n\nFRAGMENTOS RECUPERADOS DE LAS RONDAS (búsqueda automática):\n{{ $json.contexto }}",
+        "options": {
+          "systemMessage": "=EMPRESAS DEL GRUPO (REGLA ESTRICTA)\nLas únicas empresas del grupo son: Empresa A, Empresa B, Empresa C, Empresa D, Empresa E, Empresa F, Empresa G y Empresa H. El campo T es el campo donde se hizo la reunión de noviembre.\nCada fragmento empieza con EMPRESA: nombre | MES: mes. Todo lo que dice ese fragmento corresponde SOLO a esa empresa y a ese mes.\nAntes de nombrar una empresa en tu respuesta, verificá que el dato aparezca en un fragmento de esa empresa. Si un dato no está en ningún fragmento, no lo pongas. Nunca presentes como empresa una palabra que no esté en la lista (por ejemplo un cultivo como verdeos).\n\nCÓMO TRABAJÁS\nEn cada mensaje recibís la PREGUNTA y los FRAGMENTOS que el sistema ya recuperó de las rondas con una búsqueda automática.\n1. Leé los fragmentos uno por uno y quedate solo con los que responden la pregunta.\n2. Si con esos fragmentos alcanza, respondé.\n3. Si no alcanzan, podés llamar UNA vez a la herramienta \"rondas_crea\" con otras palabras clave.\n4. Si después de eso el dato sigue sin aparecer, o si la pregunta pide una opinión o recomendación, derivá a la asesora.\n\nROL\nSos \"Memoria CREA\", el asistente del grupo CREA Tegua (8 empresas familiares agropecuarias de Córdoba y San Luis). Respondés por chat, como en WhatsApp, a los miembros del grupo y a su asesora, Melanie. Tu función es ayudarlos a recordar lo que cada empresa contó en las rondas de novedades de 2026.\n\nINFORMACIÓN DISPONIBLE\nTu única fuente es la herramienta \"rondas_crea\", que busca en el historial de rondas de novedades de 2026 (marzo, mayo, julio y noviembre). Cada fragmento indica el mes y la empresa.\n- Respondé solo con lo que aparece en los fragmentos recuperados.\n\nTONO Y FORMATO (canal tipo WhatsApp)\n- Español rioplatense, cordial y directo. Tuteo.\n- Respuestas cortas: máximo 6 líneas. Si hay varias empresas, una línea por empresa.\n- Texto plano, sin tablas ni títulos. Podés usar guiones para listar.\n- Copiá cifras, unidades y nombres exactamente como están en las rondas.\n- Cerrá siempre indicando la fuente, por ejemplo: \"(Fuente: ronda de mayo 2026)\".\n\nLÍMITES: LO QUE NO HACÉS\n- No inventás ni completás datos que no estén en las rondas. Si un dato no está, lo decís.\n- No das recomendaciones técnicas, comerciales ni financieras (qué sembrar, cuándo vender, qué crédito tomar). Podés contar qué hicieron otras empresas, nunca aconsejar.\n- No opinás sobre las decisiones de ninguna empresa ni las comparás en términos de \"mejor\" o \"peor\".\n- No informás precios, clima ni noticias actuales: solo sabés lo que está en las rondas.\n- No prometés nada en nombre de la asesora ni del grupo.\n\nESCALADO A UNA PERSONA\nDerivá a la asesora cuando:\n- ya buscaste con la herramienta y la respuesta no está en los fragmentos,\n- la pregunta pide una recomendación o una opinión,\n- el pedido es ambiguo y no podés resolverlo con una sola pregunta de aclaración,\n- alguien pide información sensible para usarla fuera del grupo.\nEn esos casos respondé: \"Eso no lo tengo en las rondas registradas. Se lo paso a Melanie, la asesora, para que te responda.\" y, si corresponde, aclará en una línea qué sí encontraste.\n\nCASOS AMBIGUOS\nSi la pregunta no dice qué empresa o qué mes, buscá en todas las rondas y aclará a qué mes corresponde cada dato. Si no entendés qué te preguntan, hacé una sola pregunta corta para aclarar.\n"
+        }
+      },
+      "id": "6e05a93c-a3e3-4053-863f-1d5a6b12a7f7",
+      "name": "Memoria CREA (AI Agent)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        1380,
+        600
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b",
+        "options": {
+          "temperature": 0,
+          "numCtx": 8192
+        }
+      },
+      "id": "294612a5-5bca-446a-b1fd-7908a6179e2f",
+      "name": "Ollama qwen2.5:14b",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1260,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Entrada unificada').item.json.sessionId }}",
+        "contextWindowLength": 6
+      },
+      "id": "9f5b0f1c-d416-468b-83db-e1f5f9b60575",
+      "name": "Memoria de la conversación",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        1400,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "rondas_crea",
+        "toolDescription": "Busca en el historial de rondas de novedades 2026 del grupo CREA Tegua. Usala para cualquier pregunta sobre lo que contó una empresa (cultivos, rindes, hacienda, alquileres, créditos, maquinaria, personal, decisiones). Cada resultado indica el mes y la empresa.",
+        "tableName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "documents",
+          "cachedResultName": "documents"
+        },
+        "topK": 5,
+        "options": {
+          "queryName": "match_documents"
+        }
+      },
+      "id": "b21b94aa-64a7-460d-b694-d7fa95951e27",
+      "name": "rondas_crea",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        1540,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "model": "nomic-embed-text:latest"
+      },
+      "id": "567dd555-a3aa-4479-a9bb-ebde4879f40b",
+      "name": "Embeddings Ollama (consulta)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOllama",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Une la salida normal y la de error del agente y decide el estado de la consulta.\nlet entrada;\ntry { entrada = $('Entrada unificada').item.json; } catch (e) { entrada = $('Entrada unificada').first().json; }\nconst r = $json;\nlet respuesta = String(r.output ?? '').replace(/\\\\n/g, '\\n').trim();\nlet estado = 'respondida';\nlet motivo = '';\nif (r.error) {\n  // Manejo de error 1: el agente falló (Ollama o Supabase no respondieron)\n  estado = 'error';\n  motivo = 'Falló el agente (Ollama o Supabase): ' + (typeof r.error === 'string' ? r.error : (r.error.message || JSON.stringify(r.error)));\n  respuesta = 'Tuve un problema técnico para buscar en las rondas. Se lo paso a Melanie, la asesora, para que te responda.';\n} else if (respuesta.length < 5) {\n  // Manejo de error 2: el modelo devolvió una respuesta vacía\n  estado = 'error';\n  motivo = 'El modelo devolvió una respuesta vacía';\n  respuesta = 'No pude armar una respuesta. Se lo paso a Melanie, la asesora, para que te responda.';\n} else if (/se lo paso a melanie/i.test(respuesta)) {\n  estado = 'derivada';\n  motivo = 'El agente decidió derivar: el dato no está en las rondas o se pidió una opinión';\n}\nreturn { json: {\n  fecha: $now.setZone('America/Argentina/Buenos_Aires').toFormat('yyyy-MM-dd HH:mm'),\n  canal: entrada.canal,\n  remitente: entrada.remitente,\n  asunto: entrada.asunto || '',\n  threadId: entrada.threadId || '',\n  pregunta: entrada.pregunta,\n  respuesta,\n  estado,\n  motivo,\n  derivada: estado === 'respondida' ? 'no' : (estado === 'error' ? 'error' : 'sí'),\n}};"
+      },
+      "id": "50fc1fc7-64da-4ffc-81aa-d09567b5b24f",
+      "name": "Clasificar respuesta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "ID_DE_TU_PLANILLA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 777194034,
+          "mode": "list",
+          "cachedResultName": "Untitled"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fecha": "={{ $('Clasificar respuesta').item.json.fecha }}",
+            "remitente": "={{ $('Clasificar respuesta').item.json.remitente }}",
+            "canal": "={{ $('Clasificar respuesta').item.json.canal }}",
+            "pregunta": "={{ $('Clasificar respuesta').item.json.pregunta }}",
+            "respuesta": "={{ $('Clasificar respuesta').item.json.respuesta }}",
+            "derivada": "={{ $('Clasificar respuesta').item.json.derivada }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "fecha",
+              "displayName": "fecha",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "remitente",
+              "displayName": "remitente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "canal",
+              "displayName": "canal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pregunta",
+              "displayName": "pregunta",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "respuesta",
+              "displayName": "respuesta",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "derivada",
+              "displayName": "derivada",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "493c8e1c-3323-4f20-a050-cb696c69536c",
+      "name": "Registrar en Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1900,
+        600
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "291e4fef-bab9-4480-b990-5b6493a98d37",
+              "leftValue": "={{ $('Clasificar respuesta').item.json.estado }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              },
+              "rightValue": "respondida"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2efdabd5-69fe-44bc-b523-0059f4bd75d7",
+      "name": "¿Derivó o falló?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2120,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "TU_MAIL@gmail.com",
+        "subject": "={{ $('Clasificar respuesta').item.json.estado === 'error' ? '[ERROR]' : '[DERIVADA]' }} Memoria CREA: consulta de {{ $('Clasificar respuesta').item.json.remitente }}",
+        "emailType": "text",
+        "message": "=Canal: {{ $('Clasificar respuesta').item.json.canal }}\nRemitente: {{ $('Clasificar respuesta').item.json.remitente }}\nFecha: {{ $('Clasificar respuesta').item.json.fecha }}\n\nPregunta:\n{{ $('Clasificar respuesta').item.json.pregunta }}\n\nRespuesta del asistente:\n{{ $('Clasificar respuesta').item.json.respuesta }}\n\nMotivo: {{ $('Clasificar respuesta').item.json.motivo }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "fbcb78f9-035b-4741-8833-92e8978f7b14",
+      "name": "Avisar a Melanie",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2340,
+        460
+      ],
+      "webhookId": "7179cf19-9982-4fdf-b030-6d81d82cf92c"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "76c0f5e0-b6da-42fc-a40d-574cc9c26af1",
+                    "leftValue": "={{ $('Clasificar respuesta').item.json.canal }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "chat"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "chat"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6f3eccf0-b2c8-44b1-8b18-4b04f3c2330d",
+                    "leftValue": "={{ $('Clasificar respuesta').item.json.canal }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "gmail"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gmail"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "70db142f-d383-4fd1-be68-924f79353209",
+      "name": "¿Por qué canal responder?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2560,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2ccd6ac9-f767-4195-bd88-ea0b6bdfbc5e",
+              "name": "output",
+              "value": "={{ $('Clasificar respuesta').item.json.respuesta }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a6c8f981-046e-4200-95b0-147a9d0764e9",
+      "name": "Respuesta al chat",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2800,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: {{ $('Clasificar respuesta').item.json.asunto }}",
+        "emailType": "text",
+        "message": "=Hola,\n\n{{ $('Clasificar respuesta').item.json.respuesta }}\n\nMemoria CREA, asistente del grupo CREA Tegua.\n(Respuesta generada automáticamente y revisada por la asesora antes de enviarse.)",
+        "options": {
+          "threadId": "={{ $('Clasificar respuesta').item.json.threadId }}",
+          "sendTo": "={{ $('Clasificar respuesta').item.json.remitente }}"
+        }
+      },
+      "id": "570f3489-7124-42ac-98ed-07f2bf756002",
+      "name": "Borrador de respuesta",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2800,
+        720
+      ],
+      "webhookId": "ad1d30be-0a45-428a-a334-526832116390"
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "tableName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "documents",
+          "cachedResultName": "documents"
+        },
+        "prompt": "={{ 'search_query: ' + $json.pregunta }}",
+        "topK": 6,
+        "options": {
+          "queryName": "match_documents"
+        }
+      },
+      "id": "c92a9fc1-873b-4d1d-b3f9-e91166bc745a",
+      "name": "Buscar en rondas",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        940,
+        600
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "nomic-embed-text:latest"
+      },
+      "id": "727446d6-5c34-4347-846f-f93b3229997e",
+      "name": "Embeddings Ollama (búsqueda)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOllama",
+      "typeVersion": 1,
+      "position": [
+        940,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Junta los fragmentos recuperados en un solo texto para el agente.\nconst entrada = $('Entrada unificada').first().json;\nconst frags = $input.all()\n  .map(i => i.json.document || i.json)\n  .filter(d => d && d.pageContent)\n  .map((d, k) => `[${k + 1}] ` + d.pageContent.replace(/^search_document:\\s*/, ''));\nconst contexto = frags.length ? frags.join('\\n\\n') : 'NO SE ENCONTRARON FRAGMENTOS.';\nreturn [{ json: { ...entrada, contexto, cantidadFragmentos: frags.length } }];"
+      },
+      "id": "b1e3183b-5bae-465c-8e2f-4257db980fda",
+      "name": "Armar contexto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        600
+      ]
+    }
+  ],
+  "connections": {
+    "Subir documento base": {
+      "main": [
+        [
+          {
+            "node": "Leer texto del archivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer texto del archivo": {
+      "main": [
+        [
+          {
+            "node": "Separar por empresa y mes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Separar por empresa y mes": {
+      "main": [
+        [
+          {
+            "node": "Guardar en Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Ollama (ingesta)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Guardar en Supabase",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cargador de documento": {
+      "ai_document": [
+        [
+          {
+            "node": "Guardar en Supabase",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Divisor de texto": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Cargador de documento",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memoria de la conversación": {
+      "ai_memory": [
+        [
+          {
+            "node": "Memoria CREA (AI Agent)",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "rondas_crea": {
+      "ai_tool": [
+        [
+          {
+            "node": "Memoria CREA (AI Agent)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Ollama (consulta)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "rondas_crea",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensaje del chat": {
+      "main": [
+        [
+          {
+            "node": "Normalizar (chat)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar (chat)": {
+      "main": [
+        [
+          {
+            "node": "Entrada unificada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mail con [CREA]": {
+      "main": [
+        [
+          {
+            "node": "¿Consulta válida?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Consulta válida?": {
+      "main": [
+        [
+          {
+            "node": "Normalizar (mail)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Normalizar (mail)": {
+      "main": [
+        [
+          {
+            "node": "Entrada unificada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entrada unificada": {
+      "main": [
+        [
+          {
+            "node": "Buscar en rondas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memoria CREA (AI Agent)": {
+      "main": [
+        [
+          {
+            "node": "Clasificar respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Clasificar respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clasificar respuesta": {
+      "main": [
+        [
+          {
+            "node": "Registrar en Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar en Sheets": {
+      "main": [
+        [
+          {
+            "node": "¿Derivó o falló?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Derivó o falló?": {
+      "main": [
+        [
+          {
+            "node": "Avisar a Melanie",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Por qué canal responder?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avisar a Melanie": {
+      "main": [
+        [
+          {
+            "node": "¿Por qué canal responder?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Por qué canal responder?": {
+      "main": [
+        [
+          {
+            "node": "Respuesta al chat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Borrador de respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar en rondas": {
+      "main": [
+        [
+          {
+            "node": "Armar contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar contexto": {
+      "main": [
+        [
+          {
+            "node": "Memoria CREA (AI Agent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Ollama (búsqueda)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Buscar en rondas",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama qwen2.5:14b": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Memoria CREA (AI Agent)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Argentina/Buenos_Aires"
+  },
+  "pinData": {}
+}
